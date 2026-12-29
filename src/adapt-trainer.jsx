@@ -1,4 +1,8 @@
 import { useState, useEffect, useMemo, useRef } from "react";
+import {
+  MAIN_SLOTS, schemeFor, setEffort, hardestEffort, fmtSet,
+  num, nextTarget, rampSteps, platesPerSide, bestE1RM,
+} from "./progression.js";
 
 /* ============ THEME — clean & airy: Apple Health vernacular ============
    Two palettes, same token names; `C` itself is swapped so every existing
@@ -6,19 +10,21 @@ import { useState, useEffect, useMemo, useRef } from "react";
    change and all styles read C at render time. Dark steps follow the iOS
    dark system colors. `greenDark` doubles as text-on-tint and the chart
    hue, so each mode's value is contrast-validated against that mode's
-   card surface (dataviz six-checks, both modes). */
+   card surface. Text and its background must stay at or above 4.5:1 — this
+   gets read at arm's length in a bright gym. `green` is decoration only
+   (ring, focus); anything carrying white text uses `btn` or `red`. */
 const PALETTES = {
   light: {
-    bg: "#F2F2F7", card: "#FFFFFF", ink: "#1C1C1E", sub: "#8E8E93",
-    line: "#E5E5EA", green: "#34C759", greenDark: "#248A3D", blue: "#007AFF",
-    fill: "#F7F7FA", red: "#FF3B30",
+    bg: "#F2F2F7", card: "#FFFFFF", ink: "#1C1C1E", sub: "#636368",
+    line: "#E5E5EA", green: "#34C759", greenDark: "#1E7E34", blue: "#0062CC",
+    fill: "#F7F7FA", red: "#D70015", btn: "#1E7E34", btnHold: "#145A24",
     tintBg: "#E8F8EC", errBg: "#FFF3F2", errBorder: "#FFC7C2", errText: "#C0362C",
     barBg: "rgba(255,255,255,0.92)",
   },
   dark: {
-    bg: "#000000", card: "#1C1C1E", ink: "#F2F2F7", sub: "#98989F",
-    line: "#38383A", green: "#30D158", greenDark: "#30D158", blue: "#0A84FF",
-    fill: "#2C2C2E", red: "#FF453A",
+    bg: "#000000", card: "#1C1C1E", ink: "#F2F2F7", sub: "#AEAEB2",
+    line: "#38383A", green: "#30D158", greenDark: "#30D158", blue: "#409CFF",
+    fill: "#2C2C2E", red: "#D70015", btn: "#1F8038", btnHold: "#145A24",
     tintBg: "#103420", errBg: "#331714", errBorder: "#66302A", errText: "#FF7A70",
     barBg: "rgba(28,28,30,0.92)",
   },
@@ -37,7 +43,9 @@ const shadow = "0 1px 3px rgba(0,0,0,0.06)";
    default. Barbell-gated variants sit at the FRONT (invisible until the
    barbell toggle — off for everyone until they opt in); any other new
    variant goes at the END of its list so existing users' defaults never
-   shift. `m` = muscles worked, shown in the swap picker only. */
+   shift. `m` = muscles worked, shown in the swap picker only.
+   Flags: `timed` = `r` holds seconds; `assist` = the weight is help, so less
+   is stronger; `bw` = bodyweight move despite needing equipment. */
 const VARIANTS = {
   hpush: [
     { id: "bb_bench", name: "Barbell Bench Press", eq: ["barbell", "bench"], m: "Chest, front delts, triceps" },
@@ -45,7 +53,7 @@ const VARIANTS = {
     { id: "db_bench", name: "Dumbbell Bench Press", eq: ["dumbbells", "bench"], m: "Chest, front delts, triceps" },
     { id: "machine_chest", name: "Machine Chest Press", eq: ["machines"], m: "Chest, front delts, triceps" },
     { id: "w_pushup", name: "Weighted Push-Up", eq: [], m: "Chest, front delts, triceps" },
-    { id: "def_pushup", name: "Deficit Push-Up (hands on DBs)", eq: ["dumbbells"], m: "Chest (deep stretch), triceps" },
+    { id: "def_pushup", name: "Deficit Push-Up (hands on DBs)", eq: ["dumbbells"], bw: true, m: "Chest (deep stretch), triceps" },
     { id: "pushup", name: "Push-Up", eq: [], m: "Chest, front delts, triceps" },
     { id: "incline_db", name: "Incline DB Press", eq: ["dumbbells", "bench"], m: "Upper chest, front delts" },
   ],
@@ -60,7 +68,7 @@ const VARIANTS = {
     { id: "pullup", name: "Pull-Up", eq: ["pullup"], m: "Lats, mid back, biceps" },
     { id: "w_pullup", name: "Weighted Pull-Up", eq: ["pullup"], m: "Lats, mid back, biceps" },
     { id: "lat_pd", name: "Lat Pulldown", eq: ["machines"], m: "Lats, biceps" },
-    { id: "assist_pu", name: "Assisted Pull-Up Machine", eq: ["machines"], m: "Lats, biceps" },
+    { id: "assist_pu", name: "Assisted Pull-Up Machine", eq: ["machines"], assist: true, m: "Lats, biceps" },
     { id: "db_pullover", name: "DB Pullover", eq: ["dumbbells", "bench"], m: "Lats, chest" },
     { id: "ng_pulldown", name: "Neutral-Grip Pulldown", eq: ["machines"], m: "Lats, biceps" },
     { id: "sa_pulldown", name: "Straight-Arm Pulldown", eq: ["cables"], m: "Lats (isolation)" },
@@ -125,9 +133,10 @@ const VARIANTS = {
   ],
   core: [
     { id: "hang_raise", name: "Hanging Leg Raise", eq: ["pullup"], m: "Abs, hip flexors" },
-    { id: "hollow", name: "Hollow Hold (secs)", eq: [], m: "Abs, deep core" },
+    { id: "hollow", name: "Hollow Hold", eq: [], timed: true, m: "Abs, deep core" },
     { id: "leg_raise", name: "Lying Leg Raise", eq: [], m: "Abs, hip flexors" },
     { id: "cable_crunch", name: "Cable Crunch", eq: ["cables"], m: "Abs" },
+    { id: "plank", name: "Plank", eq: [], timed: true, m: "Abs, deep core" },
   ],
   calves: [
     { id: "calf_machine", name: "Standing Calf Raise (machine)", eq: ["machines"], m: "Calves (gastrocnemius)" },
@@ -137,19 +146,18 @@ const VARIANTS = {
   ],
 };
 
+const VARIANT_BY_ID = Object.fromEntries(Object.values(VARIANTS).flat().map((v) => [v.id, v]));
+const variantOf = (e) => VARIANT_BY_ID[e.exId] || {};
+/* Saved entries keep the name they were logged under; show the current one. */
+const nameOf = (e) => variantOf(e).name || e.name;
+
 const SLOT_LABEL = {
   hpush: "Horizontal push", vpush: "Vertical push", vpull: "Vertical pull",
   hpull: "Horizontal pull", squat: "Squat", singleleg: "Single leg",
   hinge: "Hamstrings", sidedelt: "Side delts", reardelt: "Rear delts",
   biceps: "Biceps", triceps: "Triceps", core: "Core", calves: "Calves",
 };
-const MAIN_SLOTS = ["hpush", "vpush", "vpull", "hpull", "squat", "singleleg", "hinge"];
-const schemeFor = (slot, reentry, light) =>
-  reentry ? "2 × 8–12, easy"
-  : light ? (MAIN_SLOTS.includes(slot) ? "2 × 6–10, leave 2 in the tank" : "2 × 10–15, leave 2 in the tank")
-  : MAIN_SLOTS.includes(slot) ? "4 × 6–10" : "3 × 10–15";
 const plannedSets = (slot, reentry, light) => (reentry || light ? 2 : MAIN_SLOTS.includes(slot) ? 4 : 3);
-const topReps = (slot) => (MAIN_SLOTS.includes(slot) ? 10 : 15);
 
 /* ============ EFFORT ============
    How hard the set felt, 1 (easy) → 4 (max). Higher = harder.
@@ -166,12 +174,6 @@ const EFFORT_OPTS = [
   { v: 4, label: "Max", hint: "nothing left" },
 ];
 const EFFORT_WORD = { 1: "easy", 2: "medium", 3: "hard", 4: "max" };
-const setEffort = (s) => (s.ef ? Number(s.ef) : null);
-/* Hardest set carries the signal. */
-const hardestEffort = (sets) => {
-  const v = sets.map(setEffort).filter((x) => x !== null);
-  return v.length ? Math.max(...v) : null;
-};
 const effortSummary = (sets) => {
   const m = hardestEffort(sets);
   return m === null ? "" : ` · felt ${EFFORT_WORD[m]}`;
@@ -180,34 +182,6 @@ const EFFORT_LETTER = { 1: "E", 2: "M", 3: "H", 4: "X" };
 /* In-row chip: tap cycles unset → 1 → 2 → 3 → 4 → unset. Intermediate states
    are harmless — autosave is debounced and planning reads finished sessions. */
 const cycleEffort = (cur) => (cur === 4 ? "" : (cur || 0) + 1);
-
-/* Progressive overload autopilot */
-function suggestTarget(perf, slot, units, light) {
-  if (!perf) return null;
-  const sets = perf.sets.filter((s) => s.r);
-  if (!sets.length) return null;
-  /* On a deliberate light day the target is capped, not progressed. */
-  if (light) return "Light day: same weight as last time, stop 2–3 reps short.";
-  const w = parseFloat(sets[0].w);
-  const allTop = sets.every((s) => (parseInt(s.r, 10) || 0) >= topReps(slot));
-  const effort = hardestEffort(sets); // null when effort wasn't logged
-  if (allTop) {
-    if (isNaN(w) || !w) return "Maxed at bodyweight — add load or a harder variation";
-    /* Hit every rep but it was all-out: bank the weight before adding to it. */
-    if (effort === 4) return `Repeat ${w} ${units} — you hit the reps but it was all-out. Own it first.`;
-    const inc = units === "kg" ? (w >= 40 ? 2.5 : 1) : (w >= 80 ? 5 : 2.5);
-    /* Hit every rep and it felt easy: the load, not the effort, is limiting. */
-    const easy = effort === 1;
-    return `Go up: ${+(w + (easy ? inc * 2 : inc)).toFixed(1)} ${units} today${easy ? " — last time felt easy" : ""}`;
-  }
-  const minR = Math.min(...sets.map((s) => parseInt(s.r, 10) || 0));
-  /* Short of target but it felt easy: that's an effort problem, not a load one. */
-  if (effort === 1) return `Same weight — last time felt easy. Push to ${minR + 2}+ this time.`;
-  /* All-out and still short: hold the load — demanding more programs failure-chasing. */
-  if (effort === 4)
-    return `Repeat ${sets[0].w ? sets[0].w + " " + units : "same weight"} × ${minR}+ — last time was all-out. Recover it before you push it.`;
-  return `Today: ${sets[0].w ? sets[0].w + " " + units : "same"} × ${minR + 1}+ every set`;
-}
 
 /* ============ SESSION TEMPLATES ============ */
 const TEMPLATES = {
@@ -223,7 +197,8 @@ const TEMPLATES = {
 };
 
 /* Session-matched warm-ups: movement, not static stretching */
-const RAMP_RULE = "Ramp into your first exercise: ~50% weight × 8, then ~75% × 4, then work sets. Later exercises need at most one light set.";
+const RAMP_RULE = "Ramp into your first exercise: ~50% weight × 8, then ~75% × 4, then work sets.";
+const RAMP_LATER = " Later exercises need at most one light set.";
 const COOLDOWN = "Wind-down (optional): 2–3 min easy walk. Stretch only what feels tight, 30s holds. Skipping this costs almost nothing — skipping the warm-up doesn't.";
 const WARMUPS = {
   FULL: ["3 min easy bike or incline walk", "Leg swings × 10 each leg", "Arm circles × 10 each way", "10 bodyweight squats", "5 slow push-ups"],
@@ -511,18 +486,20 @@ export default function AdaptTrainer() {
           if (d.units) setUnits(d.units);
           if (d.bw) setBw(d.bw);
         }
-        try {
-          const dr = await window.storage.get("adapt:draft");
-          if (dr && dr.value) {
-            const d2 = JSON.parse(dr.value);
-            if (d2.date === todayStr() && d2.entries && d2.entries.length) {
-              setDraft(d2);
-              const planned = planToday(savedSessions);
-              if (d2.type && d2.type !== planned.type) setOverrideType(d2.type);
-            }
-          }
-        } catch (e) { /* no draft */ }
       } catch (e) { /* first run */ }
+      /* Not nested above: on a first workout adapt:v1 doesn't exist yet and its
+         get() throws, which used to skip the draft and lose that session. */
+      try {
+        const dr = await window.storage.get("adapt:draft");
+        if (dr && dr.value) {
+          const d2 = JSON.parse(dr.value);
+          if (d2.date === todayStr() && d2.entries && d2.entries.length) {
+            setDraft(d2);
+            const planned = planToday(savedSessions);
+            if (d2.type && d2.type !== planned.type) setOverrideType(d2.type);
+          }
+        }
+      } catch (e) { /* no draft */ }
       /* self-test: prove storage actually persists in this view */
       try {
         const stamp = String(Date.now());
@@ -561,19 +538,36 @@ export default function AdaptTrainer() {
     try {
       const res = await window.storage.set("adapt:v1", JSON.stringify({ sessions: s, equipment: eq, units: u, bw: b }));
       setSaveError(!res);
-    } catch (e) { setSaveError(true); }
+      return !!res;
+    } catch (e) { setSaveError(true); return false; }
   };
 
   /* plan + working session */
-  const plan = useMemo(() => planToday(sessions), [sessions]);
+  /* iOS keeps an installed app suspended overnight, so "today" can change
+     without a reload. */
+  const [day, setDay] = useState(todayStr);
+  useEffect(() => {
+    const check = () => setDay(todayStr());
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => { document.removeEventListener("visibilitychange", check); window.removeEventListener("focus", check); };
+  }, []);
+  useEffect(() => { setNewBests([]); }, [day]);
+  const plan = useMemo(() => planToday(sessions), [sessions, day]);
   const activeType = overrideType || plan.type;
   const reentry = !overrideType && plan.reentry;
   const light = !overrideType && !!plan.light;
   const activeEq = Object.keys(equipment).filter((k) => equipment[k]);
   const avail = (v) => v.eq.every((t) => activeEq.includes(t));
 
+  const [finishCount, setFinishCount] = useState(0);
+  const builtFor = useRef(0);
   useEffect(() => {
     if (!loaded) return;
+    /* Only Finish clears logged work. Any other rebuild (equipment, session
+       type, a deleted or restored history) carries exercises with sets over. */
+    const kept = builtFor.current === finishCount && entries ? entries.filter((e) => e.sets.some((s) => s.r)) : [];
+    builtFor.current = finishCount;
     if (draft && draft.date === todayStr() && draft.type === activeType) {
       setEntries(draft.entries);
       setDraft(null);
@@ -581,30 +575,36 @@ export default function AdaptTrainer() {
       return;
     }
     const tpl = TEMPLATES[activeType];
-    setEntries(
-      tpl.slots.map((slot) => {
-        const v = VARIANTS[slot].find(avail) || VARIANTS[slot].find((x) => x.eq.length === 0);
-        return v ? { slot, exId: v.id, name: v.name, scheme: schemeFor(slot, reentry, light), planned: plannedSets(slot, reentry, light), sets: [] } : null;
-      }).filter(Boolean)
-    );
+    const fresh = tpl.slots.map((slot) => {
+      const v = VARIANTS[slot].find(avail) || VARIANTS[slot].find((x) => x.eq.length === 0);
+      return v ? { slot, exId: v.id, name: v.name, planned: plannedSets(slot, reentry, light), sets: [] } : null;
+    }).filter(Boolean);
+    setEntries([
+      ...fresh.map((f) => { const k = kept.find((e) => e.slot === f.slot); return k ? { ...k, planned: f.planned } : f; }),
+      ...kept.filter((k) => !fresh.some((f) => f.slot === k.slot)),
+    ]);
     setExpanded(0);
     setSwapOpen(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    /* Lifting-session count, NOT sessions.length: logging cardio mid-workout
-       must never rebuild the template — it would wipe the in-progress sets,
-       and cardio can never change the plan anyway. */
-  }, [loaded, activeType, JSON.stringify(equipment), sessions.filter((s) => s.type !== "CARDIO").length]);
+    /* Lifting-session count, NOT sessions.length: cardio can never change the
+       plan, so logging it must not rebuild the template. */
+  }, [loaded, activeType, JSON.stringify(equipment), sessions.filter((s) => s.type !== "CARDIO").length, finishCount, day]);
 
   /* autosave in-progress sets so a mid-workout reload loses nothing */
   useEffect(() => {
-    if (!loaded || !entries || !entries.some((e) => e.sets.length)) return;
+    if (!loaded || !entries) return;
     const t = setTimeout(() => {
+      if (!entries.some((e) => e.sets.length)) {
+        /* After a failed save the draft is the only copy of that session. */
+        if (!saveError) window.storage.delete("adapt:draft").catch(() => {});
+        return;
+      }
       window.storage
         .set("adapt:draft", JSON.stringify({ date: todayStr(), type: activeType, entries }))
         .catch(() => {});
     }, 1200);
     return () => clearTimeout(t);
-  }, [entries, loaded, activeType]);
+  }, [entries, loaded, activeType, saveError]);
 
   const lastPerf = (exId) => {
     /* Prefer the last non-light session: a deliberate light day would read as
@@ -640,9 +640,8 @@ export default function AdaptTrainer() {
       const e = c[idx];
       const prev = e.sets[e.sets.length - 1];
       const perf = lastPerf(e.exId);
-      const seedW = prev && prev.w ? prev.w
-        : perf && perf.sets[e.sets.length] ? perf.sets[e.sets.length].w
-        : perf && perf.sets[0] ? perf.sets[0].w : "";
+      const target = nextTarget(perf, e.slot, units, light, variantOf(e));
+      const seedW = prev ? prev.w : target && target.load ? String(target.load) : "";
       c[idx] = { ...e, sets: [...e.sets, { w: seedW, r: "" }] };
       return c;
     });
@@ -650,6 +649,19 @@ export default function AdaptTrainer() {
     setEntries((p) => { const c = [...p]; const sets = [...c[idx].sets]; sets[si] = { ...sets[si], [f]: val }; c[idx] = { ...c[idx], sets }; return c; });
   const delSet = (idx, si) =>
     setEntries((p) => { const c = [...p]; c[idx] = { ...c[idx], sets: c[idx].sets.filter((_, j) => j !== si) }; return c; });
+
+  /* The weight in play: what's typed for today beats what was suggested. */
+  const workingLoad = (e, target) => {
+    const typed = [...e.sets].reverse().map((s) => num(s.w)).find((w) => w > 0);
+    return typed || (target && target.load) || null;
+  };
+  const first = entries && entries[0];
+  const ramp = first && rampSteps(
+    workingLoad({ sets: first.sets.slice(0, 1) }, nextTarget(lastPerf(first.exId), first.slot, units, light, variantOf(first))),
+    units, variantOf(first));
+  const rampText = ramp
+    ? `${nameOf(first)}: ${ramp.map((s) => `${s.w} ${units} × ${s.r}`).join(", then ")}, then work sets.`
+    : RAMP_RULE;
 
   const loggedSets = entries ? entries.reduce((n, e) => n + e.sets.filter((s) => s.r).length, 0) : 0;
   const totalPlanned = entries ? entries.reduce((n, e) => n + e.planned, 0) : 0;
@@ -676,20 +688,21 @@ export default function AdaptTrainer() {
 
   /* all-time top weight (and top reps) for an exercise across saved history */
   const bestSoFar = (exId) => {
-    let w = 0, r = 0;
+    let w = 0, r = 0, minW = Infinity;
     for (const s of sessions) {
       if (s.type === "CARDIO") continue;
       for (const e of s.entries || []) {
         if (e.exId !== exId) continue;
         for (const st of e.sets || []) {
           if (!st.r) continue;
-          const sw = parseFloat(st.w) || 0, sr = parseInt(st.r, 10) || 0;
+          const sw = num(st.w) || 0, sr = parseInt(st.r, 10) || 0;
           if (sw > w) w = sw;
+          if (sw > 0 && sw < minW) minW = sw;
           if (sr > r) r = sr;
         }
       }
     }
-    return { w, r };
+    return { w, r, minW };
   };
 
   const finish = async () => {
@@ -701,21 +714,28 @@ export default function AdaptTrainer() {
     const bests = [];
     for (const e of clean) {
       const prev = bestSoFar(e.exId);
-      let topW = 0, topR = 0;
+      const v = variantOf(e);
+      let topW = 0, topR = 0, minW = Infinity;
       for (const st of e.sets) {
-        const w = parseFloat(st.w) || 0, r = parseInt(st.r, 10) || 0;
+        const w = num(st.w) || 0, r = parseInt(st.r, 10) || 0;
         if (w > topW) topW = w;
+        if (w > 0 && w < minW) minW = w;
         if (r > topR) topR = r;
       }
-      if (prev.w > 0 && topW > prev.w) bests.push({ name: e.name, text: `${topW} ${units} — was ${prev.w}` });
-      else if (prev.w === 0 && topW === 0 && prev.r > 0 && topR > prev.r) bests.push({ name: e.name, text: `${topR} reps — was ${prev.r}` });
+      if (v.assist) {
+        if (minW < prev.minW && prev.minW < Infinity) bests.push({ name: nameOf(e), text: `${minW} ${units} assistance — was ${prev.minW}` });
+      } else if (v.timed) {
+        if (prev.r > 0 && topR > prev.r) bests.push({ name: nameOf(e), text: `${topR}s hold — was ${prev.r}s` });
+      } else if (prev.w > 0 && topW > prev.w) bests.push({ name: nameOf(e), text: `${topW} ${units} — was ${prev.w}` });
+      else if (prev.w === 0 && topW === 0 && prev.r > 0 && topR > prev.r) bests.push({ name: nameOf(e), text: `${topR} reps — was ${prev.r}` });
     }
     setNewBests(bests);
     const rec = { id: Date.now(), date: todayStr(), type: activeType, ...(light ? { light: true } : {}), entries: clean };
     const next = [...sessions, rec].sort((a, b) => a.date.localeCompare(b.date));
     setSessions(next);
+    setFinishCount((n) => n + 1);
     setOverrideType(null);
-    await persist(next, equipment, units, bw);
+    if (!(await persist(next, equipment, units, bw))) return;
     try { await window.storage.delete("adapt:draft"); } catch (e) { /* nothing to clear */ }
     setSavedFlash(true);
     setTimeout(() => setSavedFlash(false), 2500);
@@ -751,7 +771,14 @@ export default function AdaptTrainer() {
     return () => clearTimeout(t);
   }, [finishHint]);
 
+  const [confirmDelete, setConfirmDelete] = useState(null);
+  useEffect(() => {
+    if (confirmDelete === null) return;
+    const t = setTimeout(() => setConfirmDelete(null), 3000);
+    return () => clearTimeout(t);
+  }, [confirmDelete]);
   const deleteSession = async (id) => {
+    setConfirmDelete(null);
     const next = sessions.filter((s) => s.id !== id);
     setSessions(next);
     await persist(next, equipment, units, bw);
@@ -790,8 +817,8 @@ export default function AdaptTrainer() {
         for (const st of e.sets || []) {
           if (!st.r) continue;
           setCount++;
-          const w = parseFloat(st.w), r = parseInt(st.r, 10) || 0;
-          if (w > 0) volume += w * r;
+          const w = num(st.w), r = parseInt(st.r, 10) || 0;
+          if (w > 0 && !variantOf(e).timed && !variantOf(e).assist) volume += w * r;
           const ef = setEffort(st);
           if (ef) eff[ef]++;
         }
@@ -805,22 +832,23 @@ export default function AdaptTrainer() {
       for (const e of s.entries || []) {
         const sets = (e.sets || []).filter((st) => st.r);
         if (!sets.length) continue;
-        let topW = 0, repsAtTop = 0, topR = 0;
+        let topW = 0, repsAtTop = 0, topR = 0, minW = Infinity, repsAtMin = 0;
         for (const st of sets) {
-          const w = parseFloat(st.w) || 0, r = parseInt(st.r, 10) || 0;
+          const w = num(st.w) || 0, r = parseInt(st.r, 10) || 0;
           if (w > topW) { topW = w; repsAtTop = r; }
+          if (w > 0 && w < minW) { minW = w; repsAtMin = r; }
           if (r > topR) topR = r;
         }
-        if (!map.has(e.exId)) map.set(e.exId, { id: e.exId, name: e.name, points: [] });
+        if (!map.has(e.exId)) map.set(e.exId, { id: e.exId, name: nameOf(e), points: [] });
         const rec = map.get(e.exId);
-        rec.name = e.name;
-        rec.points.push({ date: s.date, topW, repsAtTop, topR, ef: hardestEffort(sets), light: !!s.light });
+        rec.points.push({ date: s.date, topW, repsAtTop, topR, minW: minW < Infinity ? minW : 0, repsAtMin, e1: bestE1RM(sets, variantOf(e)), ef: hardestEffort(sets), light: !!s.light });
       }
     }
     return [...map.values()].sort((a, b) => b.points.length - a.points.length);
   }, [sessions]);
   const [progressEx, setProgressEx] = useState(null);
   const [chartPt, setChartPt] = useState(null);
+  const [showE1, setShowE1] = useState(false);
   useEffect(() => {
     if (loaded && activeType === "CARDIO_DAY") setCardioOpen(true);
   }, [activeType, loaded]);
@@ -872,7 +900,9 @@ export default function AdaptTrainer() {
   const importData = async () => {
     try {
       const d = JSON.parse(importText);
-      if (!Array.isArray(d.sessions)) throw new Error("no sessions array");
+      const valid = (x) => x && typeof x.date === "string" && typeof x.type === "string" &&
+        Array.isArray(x.entries) && x.entries.every((e) => e && Array.isArray(e.sets) && e.sets.every(Boolean));
+      if (!Array.isArray(d.sessions) || !d.sessions.every(valid)) throw new Error("not a backup");
       setSessions(d.sessions);
       if (d.equipment) setEquipment(d.equipment);
       if (d.units) setUnits(d.units);
@@ -1063,7 +1093,7 @@ export default function AdaptTrainer() {
                   ))}
                   {activeType !== "CARDIO_DAY" && (
                     <>
-                      <p style={{ fontSize: 13, color: C.greenDark, background: C.tintBg, borderRadius: 8, padding: "8px 10px", margin: "10px 0 0", lineHeight: 1.45 }}>{RAMP_RULE}</p>
+                      <p style={{ fontSize: 13, color: C.greenDark, background: C.tintBg, borderRadius: 8, padding: "8px 10px", margin: "10px 0 0", lineHeight: 1.45 }}>{rampText}{RAMP_LATER}</p>
                       <p style={{ fontSize: 12, color: C.sub, margin: "8px 0 0", lineHeight: 1.45 }}>{COOLDOWN}</p>
                     </>
                   )}
@@ -1082,7 +1112,9 @@ export default function AdaptTrainer() {
             )}
             {entries.map((e, idx) => {
               const perf = lastPerf(e.exId);
-              const target = suggestTarget(perf, e.slot, units, light);
+              const v = variantOf(e);
+              const target = nextTarget(perf, e.slot, units, light, v);
+              const plates = platesPerSide(workingLoad(e, target), units, v);
               const open = expanded === idx;
               const doneSets = e.sets.filter((s) => s.r).length;
               const swappable = VARIANTS[e.slot].filter(avail).length > 1;
@@ -1092,8 +1124,8 @@ export default function AdaptTrainer() {
                   <button onClick={() => { setExpanded(open ? null : idx); setSwapOpen(null); }}
                     style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, padding: "14px 18px", background: "transparent", border: "none", textAlign: "left" }}>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 12, color: C.sub, fontWeight: 500 }}>{SLOT_LABEL[e.slot]} · {e.scheme}</div>
-                      <div style={{ fontSize: 17, fontWeight: 600, letterSpacing: "-0.01em", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.name}</div>
+                      <div style={{ fontSize: 12, color: C.sub, fontWeight: 500 }}>{SLOT_LABEL[e.slot]} · {schemeFor(e.slot, reentry, light, v)}</div>
+                      <div style={{ fontSize: 17, fontWeight: 600, letterSpacing: "-0.01em", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nameOf(e)}</div>
                     </div>
                     <div style={{ fontSize: 14, fontWeight: 600, color: doneSets ? C.greenDark : C.sub, flexShrink: 0 }}>
                       {doneSets ? `${doneSets} ✓` : open ? "▾" : "▸"}
@@ -1104,24 +1136,29 @@ export default function AdaptTrainer() {
                     <div style={{ padding: "0 18px 16px" }}>
                       {perf ? (
                         <div style={{ fontSize: 13, color: C.sub, marginBottom: 4 }}>
-                          Last ({perf.date.slice(5)}): <strong style={{ color: C.ink }}>{perf.sets.map((s) => `${s.w || "bw"}×${s.r}`).join(", ")}</strong>{effortSummary(perf.sets)}
+                          Last ({perf.date.slice(5)}): <strong style={{ color: C.ink }}>{perf.sets.map((s) => fmtSet(s, v)).join(", ")}</strong>{effortSummary(perf.sets)}
                         </div>
                       ) : (
                         <div style={{ fontSize: 13, color: C.sub, marginBottom: 4 }}>No history — today sets the baseline.</div>
                       )}
                       {target && (
                         <div style={{ display: "inline-block", background: C.tintBg, color: C.greenDark, fontSize: 13, fontWeight: 600, borderRadius: 8, padding: "4px 10px", marginBottom: 8 }}>
-                          {target}
+                          {target.text}
+                        </div>
+                      )}
+                      {plates && (
+                        <div style={{ fontSize: 13, color: C.sub, marginBottom: 4 }}>
+                          {workingLoad(e, target)} {units} = {plates.length ? <>bar + <strong style={{ color: C.ink }}>{plates.join(" + ")}</strong> per side</> : "empty bar"}
                         </div>
                       )}
 
                       {e.sets.map((s, si) => (
                         <div key={si} style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
                           <span style={{ fontSize: 11.5, color: C.sub, width: 34, flexShrink: 0 }}>Set {si + 1}</span>
-                          <input inputMode="decimal" placeholder={units} value={s.w} onChange={(ev) => setVal(idx, si, "w", ev.target.value)}
+                          <input inputMode="decimal" placeholder={v.assist ? "help" : units} aria-label={`Set ${si + 1} ${v.assist ? "assistance" : "weight"} in ${units}`} value={s.w} onChange={(ev) => setVal(idx, si, "w", ev.target.value.replace(",", "."))}
                             style={{ ...inputStyle, boxSizing: "border-box", width: 70, minWidth: 58, flexShrink: 1, padding: "9px 6px" }} />
                           <span style={{ color: C.sub }}>×</span>
-                          <input inputMode="numeric" placeholder={perf && perf.sets[si] && perf.sets[si].r ? String(perf.sets[si].r) : "reps"} value={s.r} onChange={(ev) => setVal(idx, si, "r", ev.target.value)}
+                          <input inputMode="numeric" placeholder={perf && perf.sets[si] && perf.sets[si].r ? String(perf.sets[si].r) : v.timed ? "secs" : "reps"} aria-label={`Set ${si + 1} ${v.timed ? "seconds" : "reps"}`} value={s.r} onChange={(ev) => setVal(idx, si, "r", ev.target.value)}
                             style={{ ...inputStyle, boxSizing: "border-box", width: 52, minWidth: 48, flexShrink: 1, padding: "9px 6px" }} />
                           {/* Effort chip — tap cycles E→M→H→X→off; only asked once the set is logged */}
                           {s.r ? (
@@ -1129,7 +1166,7 @@ export default function AdaptTrainer() {
                               aria-label={`Effort: ${setEffort(s) ? EFFORT_OPTS[setEffort(s) - 1].label : "not recorded"}. Tap to change.`}
                               style={{ width: 46, flexShrink: 0, padding: "10px 0", borderRadius: 999, border: "none", fontWeight: 700, minHeight: 40,
                                 textAlign: "center", fontSize: setEffort(s) ? 14 : 10.5,
-                                background: setEffort(s) ? (setEffort(s) === 4 ? C.red : C.green) : C.fill,
+                                background: setEffort(s) ? (setEffort(s) === 4 ? C.red : C.btn) : C.fill,
                                 color: setEffort(s) ? "#fff" : C.sub }}>
                               {setEffort(s) ? EFFORT_LETTER[setEffort(s)] : "effort"}
                             </button>
@@ -1149,7 +1186,7 @@ export default function AdaptTrainer() {
                             {swapOpen === idx ? "Close" : "Swap"}
                           </button>
                         )}
-                        <a href={`https://www.youtube.com/results?search_query=${encodeURIComponent(e.name + " form")}`} target="_blank" rel="noreferrer"
+                        <a href={`https://www.youtube.com/results?search_query=${encodeURIComponent(nameOf(e) + " form")}`} target="_blank" rel="noreferrer"
                           style={{ padding: "10px 14px", borderRadius: 12, background: C.fill, color: C.sub, fontWeight: 500, fontSize: 14, textDecoration: "none" }}>
                           Form
                         </a>
@@ -1163,15 +1200,15 @@ export default function AdaptTrainer() {
                               Switching clears the sets you've logged for this exercise today.
                             </div>
                           )}
-                          {VARIANTS[e.slot].filter(avail).map((v, vi, arr) => {
-                            const cur = v.id === e.exId;
+                          {VARIANTS[e.slot].filter(avail).map((opt, vi, arr) => {
+                            const cur = opt.id === e.exId;
                             return (
-                              <button key={v.id} onClick={() => pickVariant(idx, v)}
+                              <button key={opt.id} onClick={() => pickVariant(idx, opt)}
                                 style={{ width: "100%", textAlign: "left", padding: "10px 12px", background: "transparent", border: "none",
                                   borderBottom: vi < arr.length - 1 ? `1px solid ${C.line}` : "none", display: "flex", alignItems: "center", gap: 8 }}>
                                 <span style={{ flex: 1, minWidth: 0 }}>
-                                  <span style={{ display: "block", fontSize: 14, fontWeight: 600, color: C.ink }}>{v.name}</span>
-                                  {v.m && <span style={{ display: "block", fontSize: 12, color: C.sub, marginTop: 1 }}>{v.m}</span>}
+                                  <span style={{ display: "block", fontSize: 14, fontWeight: 600, color: C.ink }}>{opt.name}</span>
+                                  {opt.m && <span style={{ display: "block", fontSize: 12, color: C.sub, marginTop: 1 }}>{opt.m}</span>}
                                 </span>
                                 {cur && <span style={{ fontSize: 12, fontWeight: 600, color: C.greenDark, flexShrink: 0 }}>current ✓</span>}
                               </button>
@@ -1202,7 +1239,7 @@ export default function AdaptTrainer() {
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
                     {["Incline walk", "Run", "Bike", "Row", "Jump rope"].map((t) => (
                       <button key={t} onClick={() => setCardioType(t)}
-                        style={{ padding: "7px 14px", borderRadius: 999, fontSize: 14, fontWeight: 500, border: "none", background: cardioType === t ? C.green : C.fill, color: cardioType === t ? "#fff" : C.sub }}>
+                        style={{ padding: "7px 14px", borderRadius: 999, fontSize: 14, fontWeight: 500, border: "none", background: cardioType === t ? C.btn : C.fill, color: cardioType === t ? "#fff" : C.sub }}>
                         {t}
                       </button>
                     ))}
@@ -1210,7 +1247,7 @@ export default function AdaptTrainer() {
                   <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
                     <input inputMode="numeric" placeholder="min" value={cardioMin} onChange={(e) => setCardioMin(e.target.value)} style={inputStyle} />
                     <button onClick={logCardio} disabled={!parseInt(cardioMin, 10)}
-                      style={{ flex: 1, padding: "10px 0", borderRadius: 12, border: "none", background: parseInt(cardioMin, 10) ? C.green : C.line, color: parseInt(cardioMin, 10) ? "#fff" : C.sub, fontWeight: 600, fontSize: 14 }}>
+                      style={{ flex: 1, padding: "10px 0", borderRadius: 12, border: "none", background: parseInt(cardioMin, 10) ? C.btn : C.line, color: parseInt(cardioMin, 10) ? "#fff" : C.sub, fontWeight: 600, fontSize: 14 }}>
                       Log cardio
                     </button>
                   </div>
@@ -1233,7 +1270,7 @@ export default function AdaptTrainer() {
                   setRestDone(false);
                   setRestEnd(restLeft > 0 ? null : t + 120000);
                 }}
-                  style={{ fontWeight: 600, fontSize: 15, padding: "13px 16px", borderRadius: 14, border: "none", background: restLeft > 0 ? C.tintBg : restDone ? C.green : C.fill, color: restLeft > 0 ? C.greenDark : restDone ? "#fff" : C.sub, minWidth: 100, transition: "background .15s" }}>
+                  style={{ fontWeight: 600, fontSize: 15, padding: "13px 16px", borderRadius: 14, border: "none", background: restLeft > 0 ? C.tintBg : restDone ? C.btn : C.fill, color: restLeft > 0 ? C.greenDark : restDone ? "#fff" : C.sub, minWidth: 100, transition: "background .15s" }}>
                   {restLeft > 0 ? `${fmtRest(restLeft)} ✕` : restDone ? "Go ✓" : "Rest 2:00"}
                 </button>
                 <button disabled={!loggedSets}
@@ -1245,10 +1282,10 @@ export default function AdaptTrainer() {
                   onKeyUp={(e) => { if (e.key === "Enter" || e.key === " ") cancelFinishHold(true); }}
                   onContextMenu={(e) => e.preventDefault()}
                   aria-label="Finish workout — press and hold to confirm"
-                  style={{ flex: 1, fontWeight: 600, fontSize: 16, padding: "13px 0", borderRadius: 14, border: "none", background: loggedSets ? C.green : C.line, color: loggedSets ? "#fff" : C.sub, transition: "background .15s",
+                  style={{ flex: 1, fontWeight: 600, fontSize: 16, padding: "13px 0", borderRadius: 14, border: "none", background: loggedSets ? C.btn : C.line, color: loggedSets ? "#fff" : C.sub, transition: "background .15s",
                     position: "relative", overflow: "hidden", WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none", touchAction: "manipulation" }}>
                   {/* fill sweeps left→right for the length of the hold */}
-                  <span aria-hidden="true" style={{ position: "absolute", top: 0, left: 0, bottom: 0, background: C.greenDark, pointerEvents: "none",
+                  <span aria-hidden="true" style={{ position: "absolute", top: 0, left: 0, bottom: 0, background: C.btnHold, pointerEvents: "none",
                     width: holdingFinish ? "100%" : 0, transition: holdingFinish ? `width ${FINISH_HOLD_MS}ms linear` : "none" }} />
                   <span style={{ position: "relative" }}>
                     {savedFlash ? "Saved ✓"
@@ -1295,7 +1332,7 @@ export default function AdaptTrainer() {
                     <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
                       {EFFORT_OPTS.map((o) => (
                         <div key={o.v} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          <span style={{ width: 24, height: 24, borderRadius: 999, background: o.v === 4 ? C.red : C.green, color: "#fff", fontSize: 12, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                          <span style={{ width: 24, height: 24, borderRadius: 999, background: o.v === 4 ? C.red : C.btn, color: "#fff", fontSize: 12, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
                             {EFFORT_LETTER[o.v]}
                           </span>
                           <span style={{ fontSize: 13, fontWeight: 600 }}>{Math.round((allStats.eff[o.v] / allStats.rated) * 100)}%</span>
@@ -1308,38 +1345,61 @@ export default function AdaptTrainer() {
                 {/* per-exercise trend */}
                 {exHistory.length > 0 && (() => {
                   const sel = exHistory.find((ex) => ex.id === progressEx) || exHistory[0];
-                  const weightBased = sel.points.some((p) => p.topW > 0);
-                  const pts = sel.points.slice(-12).map((p) => ({ ...p, v: weightBased ? p.topW : p.topR }));
+                  const v = VARIANT_BY_ID[sel.id] || {};
+                  const hasE1 = sel.points.some((p) => p.e1 !== null);
+                  const kind = showE1 && hasE1 ? "e1"
+                    : v.timed ? "secs"
+                    : v.assist && sel.points.some((p) => p.minW > 0) ? "assist"
+                    : sel.points.some((p) => p.topW > 0) ? "weight" : "reps";
+                  const metric = {
+                    e1: { title: "Estimated 1-rep max per session", of: (p) => p.e1, unit: ` ${units}`, detail: (p) => `about ${p.e1} ${units} for one rep` },
+                    secs: { title: "Longest hold per session", of: (p) => p.topR, unit: "s", detail: (p) => `${p.topR}s` },
+                    assist: { title: "Least assistance per session (lower is stronger)", of: (p) => p.minW, unit: ` ${units}`, detail: (p) => `${p.minW} ${units} help × ${p.repsAtMin}` },
+                    weight: { title: "Top set weight per session", of: (p) => p.topW, unit: ` ${units}`, detail: (p) => `${p.topW} ${units} × ${p.repsAtTop}` },
+                    reps: { title: "Best reps per session", of: (p) => p.topR, unit: " reps", detail: (p) => `${p.topR} reps` },
+                  }[kind];
+                  const all = sel.points
+                    .filter((p) => (kind === "e1" ? p.e1 !== null : kind === "assist" ? p.minW > 0 : true))
+                    .map((p) => ({ ...p, v: metric.of(p) }));
+                  const pts = all.slice(-12);
                   const selIdx = chartPt !== null && chartPt < pts.length ? chartPt : pts.length - 1;
                   const p = pts[selIdx];
                   /* the all-time best can predate the 12-session window */
-                  const bestPt = sel.points.reduce((a, b) => ((weightBased ? b.topW : b.topR) > (weightBased ? a.topW : a.topR) ? b : a));
-                  const bestV = weightBased ? bestPt.topW : bestPt.topR;
-                  const winMax = Math.max(...pts.map((pt) => pt.v));
+                  const beats = (a, b) => (kind === "assist" ? a < b : a > b);
+                  const bestPt = all.reduce((a, b) => (beats(b.v, a.v) ? b : a));
                   return (
                     <section style={{ background: C.card, borderRadius: 16, boxShadow: shadow, padding: "14px 16px", marginBottom: 10 }}>
                       <div style={{ fontSize: 12, color: C.sub, fontWeight: 600, marginBottom: 8 }}>
-                        {weightBased ? "Top set weight per session" : "Best reps per session"} · tap a dot for details
+                        {metric.title} · tap a dot for details
                       </div>
                       <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 8, WebkitOverflowScrolling: "touch" }}>
                         {exHistory.map((ex) => (
                           <button key={ex.id} onClick={() => { setProgressEx(ex.id); setChartPt(null); }}
                             style={{ padding: "6px 12px", borderRadius: 999, fontSize: 13, fontWeight: 500, border: "none", whiteSpace: "nowrap", flexShrink: 0,
-                              background: ex.id === sel.id ? C.green : C.fill, color: ex.id === sel.id ? "#fff" : C.sub }}>
+                              background: ex.id === sel.id ? C.btn : C.fill, color: ex.id === sel.id ? "#fff" : C.sub }}>
                             {ex.name}
                           </button>
                         ))}
                       </div>
-                      <TrendChart pts={pts} selected={selIdx} onSelect={setChartPt}
-                        fmt={(v) => (weightBased ? `${v} ${units}` : `${v} reps`)} />
+                      {hasE1 && (
+                        <div style={{ display: "flex", background: C.line, borderRadius: 9, padding: 2, marginBottom: 6 }}>
+                          {[[false, "Top weight"], [true, "Est. 1-rep max"]].map(([on, label]) => (
+                            <button key={label} aria-pressed={showE1 === on} onClick={() => { setShowE1(on); setChartPt(null); }}
+                              style={{ flex: 1, padding: "7px 0", borderRadius: 7, border: "none", fontSize: 13, fontWeight: 600, background: showE1 === on ? C.card : "transparent", color: showE1 === on ? C.ink : C.sub }}>
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <TrendChart pts={pts} selected={selIdx} onSelect={setChartPt} fmt={(n) => `${n}${metric.unit}`} />
                       <div style={{ fontSize: 13, color: C.sub, marginTop: 6 }}>
-                        <strong style={{ color: C.ink }}>{p.date}</strong> · {weightBased ? `${p.topW} ${units} × ${p.repsAtTop}` : `${p.topR} reps`}
+                        <strong style={{ color: C.ink }}>{p.date}</strong> · {metric.detail(p)}
                         {p.ef ? ` · felt ${EFFORT_WORD[p.ef]}` : ""}{p.light ? " · light day" : ""}
-                        {sel.points.length > pts.length ? ` · last ${pts.length} of ${sel.points.length} sessions` : ""}
+                        {all.length > pts.length ? ` · last ${pts.length} of ${all.length} sessions` : ""}
                       </div>
-                      {bestV > winMax && (
+                      {pts.every((pt) => beats(bestPt.v, pt.v)) && (
                         <div style={{ fontSize: 12, color: C.sub, marginTop: 2 }}>
-                          All-time best: {bestV} {weightBased ? units : "reps"} · {bestPt.date}
+                          All-time best: {bestPt.v}{metric.unit} · {bestPt.date}
                         </div>
                       )}
                       {pts.length === 1 && (
@@ -1361,13 +1421,13 @@ export default function AdaptTrainer() {
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                 {[["barbell", "Barbell"], ["machines", "Machines"], ["cables", "Cables"], ["dumbbells", "Dumbbells"], ["bench", "Bench"], ["dip", "Dip station"], ["pullup", "Pull-up bar"]].map(([k, label]) => (
                   <button key={k} onClick={() => toggleEq(k)}
-                    style={{ padding: "7px 14px", borderRadius: 999, fontSize: 14, fontWeight: 500, border: "none", background: equipment[k] ? C.green : C.fill, color: equipment[k] ? "#fff" : C.sub, transition: "all .15s" }}>
+                    style={{ padding: "7px 14px", borderRadius: 999, fontSize: 14, fontWeight: 500, border: "none", background: equipment[k] ? C.btn : C.fill, color: equipment[k] ? "#fff" : C.sub, transition: "all .15s" }}>
                     {label}
                   </button>
                 ))}
               </div>
               <div style={{ fontSize: 12, color: C.sub, marginTop: 8, lineHeight: 1.4 }}>
-                Today's exercises come only from what's on. Changing this mid-workout rebuilds the session.
+                Today's exercises come only from what's on. Anything you've already logged today stays put.
               </div>
             </section>
 
@@ -1375,7 +1435,7 @@ export default function AdaptTrainer() {
             <section style={{ background: C.card, borderRadius: 16, boxShadow: shadow, padding: "14px 18px 16px", marginBottom: 10 }}>
               <div style={{ fontSize: 12, color: C.sub, fontWeight: 600, margin: "0 0 8px", textTransform: "uppercase", letterSpacing: "0.05em" }}>Body & fuel</div>
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                <input inputMode="decimal" placeholder="weight" value={bw} onChange={(e) => changeBw(e.target.value)} style={inputStyle} />
+                <input inputMode="decimal" placeholder="weight" value={bw} onChange={(e) => changeBw(e.target.value.replace(",", "."))} style={inputStyle} />
                 <button onClick={toggleUnits} style={{ padding: "8px 14px", borderRadius: 10, border: `1px solid ${C.line}`, background: C.fill, color: C.ink, fontSize: 14, fontWeight: 600 }}>
                   {units}
                 </button>
@@ -1405,7 +1465,7 @@ export default function AdaptTrainer() {
                 style={{ ...font, width: "100%", height: 48, marginTop: 10, fontSize: 11, borderRadius: 10, border: `1px solid ${C.line}`, background: C.fill, color: C.ink, padding: 8, boxSizing: "border-box" }} />
               {importText && (
                 <button onClick={importData}
-                  style={{ marginTop: 6, width: "100%", padding: "9px 0", borderRadius: 10, border: "none", background: C.green, color: "#fff", fontWeight: 600, fontSize: 14 }}>
+                  style={{ marginTop: 6, width: "100%", padding: "9px 0", borderRadius: 10, border: "none", background: C.btn, color: "#fff", fontWeight: 600, fontSize: 14 }}>
                   Restore from backup
                 </button>
               )}
@@ -1457,14 +1517,17 @@ export default function AdaptTrainer() {
                     {s.light ? <span style={{ color: C.sub, fontWeight: 400, fontSize: 12, marginLeft: 6 }}>light</span> : null}
                     <span style={{ color: C.sub, fontWeight: 400, fontSize: 13, marginLeft: 8 }}>{s.date}</span>
                   </div>
-                  <button onClick={() => deleteSession(s.id)} style={{ background: "transparent", border: "none", color: C.sub, fontSize: 12, padding: "6px 0 6px 12px" }}>Delete</button>
+                  <button onClick={() => (confirmDelete === s.id ? deleteSession(s.id) : setConfirmDelete(s.id))}
+                    style={{ background: "transparent", border: "none", color: confirmDelete === s.id ? C.errText : C.sub, fontWeight: confirmDelete === s.id ? 600 : 400, fontSize: 12, padding: "10px 0 10px 12px", flexShrink: 0 }}>
+                    {confirmDelete === s.id ? "Tap again to delete" : "Delete"}
+                  </button>
                 </div>
                 <div style={{ marginTop: 6, fontSize: 13, lineHeight: 1.7, color: C.sub }}>
                   {s.type === "CARDIO"
                     ? s.entries.map((e) => <div key={e.exId}><span style={{ color: C.ink, fontWeight: 500 }}>{e.name}</span> · {e.minutes} min</div>)
                     : s.entries.map((e) => (
                         <div key={e.exId}>
-                          <span style={{ color: C.ink, fontWeight: 500 }}>{e.name}</span>: {e.sets.map((x) => `${x.w || "bw"}×${x.r}`).join(", ")}{effortSummary(e.sets)}
+                          <span style={{ color: C.ink, fontWeight: 500 }}>{nameOf(e)}</span>: {e.sets.map((x) => fmtSet(x, variantOf(e))).join(", ")}{effortSummary(e.sets)}
                         </div>
                       ))}
                 </div>

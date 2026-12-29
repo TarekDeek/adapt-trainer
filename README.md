@@ -20,6 +20,8 @@ mode.
   body/fuel (protein) entries that don't affect your split. Finishing is
   **press-and-hold** ("Finished for the day?") so a stray tap can't end the
   session early.
+- **Warm-up and plates** — the warm-up card gives actual weights for your first
+  lift, and barbell lifts show which plates go on each side.
 - **Effort per set** — after logging reps, a chip appears beside the set: tap
   it to cycle `E / M / H / X` (Easy → Max, fifth tap clears). This is what lets
   the app tell "hit 4×10 easily" apart from "barely survived 4×10", and it
@@ -34,7 +36,8 @@ mode.
   status bar included. Nothing to configure.
 - **Progress** — all-time totals (sessions, sets, volume, cardio minutes),
   the mix of how your rated sets felt, and a per-exercise trend of top set
-  weight (best reps for bodyweight moves). Tap a dot for that session's
+  weight (best reps for bodyweight moves), switchable to an estimated one-rep
+  max. Tap a dot for that session's
   details. Finishing a session that beats an all-time top weight gets a
   "New best" callout.
 - **History** — past sessions; the first one you log becomes the baseline
@@ -97,8 +100,8 @@ installed copy picks up the update within a launch or two.
 
 ## How progression works
 
-`suggestTarget` reads your last session for the same exercise and tells you
-what to do today:
+`nextTarget` reads your last session for the same exercise, looks at your
+heaviest sets, and tells you what to do today:
 
 | Last time | Suggestion |
 |---|---|
@@ -109,6 +112,10 @@ what to do today:
 | Short of target | Same weight, one more rep per set |
 | Short of target, felt **Max** | Repeat the weight — recover it before you push it |
 | No effort logged | Rep-only logic, exactly as before effort existed |
+
+Barbell jumps are never smaller than 5 lb / 2.5 kg, since plates go on in
+pairs. Assisted pull-ups progress by *lowering* the assistance. Timed holds
+(Hollow Hold, Plank) progress in seconds, up to 45.
 
 Effort is always optional. Sets logged without it fall back to the last row.
 
@@ -123,7 +130,7 @@ npm install
 npm run build      # esbuild -> bundle.js
 ```
 
-Edit `src/adapt-trainer.jsx` — it's the whole app. Rebuild and commit
+Edit `src/`, then run `npm test` (needs Playwright with Chromium). Rebuild and commit
 `bundle.js` with every source change; Pages deploys the build output, so a
 stale bundle means your change doesn't ship.
 
@@ -137,7 +144,9 @@ are in [AGENTS.md](AGENTS.md).
 ## Layout
 
 ```
-src/adapt-trainer.jsx  the entire app — one React component
+src/adapt-trainer.jsx  the app — one React component
+src/progression.js     training math: targets, warm-ups, plates, estimated 1RM
+tests/                 unit tests and browser tests
 src/entry.jsx          mounts it; shims window.storage onto localStorage
 index.html             app shell, PWA meta tags, service-worker registration
 bundle.js              BUILD OUTPUT — generated, committed so Pages can serve it

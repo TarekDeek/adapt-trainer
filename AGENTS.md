@@ -9,9 +9,13 @@ Workspace conventions live in
 Source is real and builds reproducibly. **Edit `src/`, never `bundle.js`.**
 
 ```
-src/adapt-trainer.jsx   the ENTIRE app — exercise DB, templates, planToday,
-                        suggestTarget, all UI. One component, ~1,100 lines.
+src/adapt-trainer.jsx   the app — exercise DB, templates, planToday, all UI.
+                        One component, ~1,500 lines.
+src/progression.js      pure training math — nextTarget, warm-up ramp, plates,
+                        estimated 1RM. No React, no storage.
 src/entry.jsx           mounts the app; shims window.storage onto localStorage
+tests/                  npm test — unit tests plus the built app in Chromium
+.claude/skills/ship/    the release checklist
 bundle.js               BUILD OUTPUT (minified, React inlined) — generated
 index.html sw.js manifest.webmanifest icon-*.png   PWA shell
 ```
@@ -33,6 +37,14 @@ committed rather than gitignored.
   (invisible until the user turns the barbell toggle on — it defaults off);
   any other new variant must be APPENDED at the end of its slot's list, or
   every existing user's default exercise silently changes.
+- **Variant flags change what a logged number means.** `timed`: `r` is seconds.
+  `assist`: the weight is help, so *less* is progress. `bw`: bodyweight move
+  despite needing equipment. Any new code that reads `w` or `r` must respect
+  them. Never flip a flag on an exercise people have already logged under the
+  other meaning.
+- **Only Finish may clear logged sets.** The template rebuild carries over any
+  exercise with reps logged; keep it that way.
+- **Run `npm test` before every push.** It is the only automated check.
 - **Rebuild and commit `bundle.js` with any `src/` change.** Source and build
   output must never disagree — the deployed app is the build output, so a
   stale bundle means your change silently doesn't ship.
@@ -54,13 +66,13 @@ From the original author, still true:
 - Cardio sessions (`type: "CARDIO"`) must **never** count toward lifting
   frequency in `planToday`.
 - Automatic exercise rotation is **deliberately absent** — it would break
-  `suggestTarget`, which compares same-exercise history.
+  `nextTarget`, which compares same-exercise history.
 
 Added since:
 
 - **Effort (`ef`) is optional and must stay optional.** It's how the set felt,
   `1` Easy → `4` Max (higher = harder), asked only after reps are entered.
-  `suggestTarget` falls back to rep-only logic whenever it's absent, which is
+  `nextTarget` falls back to rep-only logic whenever it's absent, which is
   every set logged before the feature existed. Never make it required or
   default it to a value — a guessed effort is worse than no effort, because it
   silently drives load changes.
@@ -116,7 +128,8 @@ Added since:
   to anything but `default`. In `src/`, every color is a `C.*` token resolved
   from `PALETTES` at render time (`C` is a module-level `let`, swapped on
   scheme change); never hardcode a hex in a style — it will be wrong in one
-  of the two modes.
+  of the two modes. Text needs 4.5:1 against its background, so white text
+  goes on `btn` or `red`, never on `green`; the tests check this in both modes.
 
 ## Documented deviations from CONVENTIONS.md
 

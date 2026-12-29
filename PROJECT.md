@@ -12,6 +12,39 @@ Hosted on GitHub Pages so it can be installed to the iPhone Home Screen.
 Not to be confused with **REPS** (`repos/reps`), the other fitness PWA in this
 workspace. Separate app, separate repo. Nothing was touched there.
 
+## Status — 2026-12-29
+
+**Research shortlist, a committed test suite, and a bug pass.** The owner asked
+to keep improving the app using the related skills and the December research.
+
+New:
+- Timed holds read and progress in seconds; Plank added.
+- Warm-up card shows real weights for the first lift; barbell lifts show plates
+  per side.
+- Progress can switch from top weight to estimated 1RM (Epley, sets of 12 reps
+  or fewer).
+- Text contrast raised to 4.5:1 in both modes. White on the old green was 2.2:1.
+- `npm test` and the `ship` skill. The earlier Playwright suite only ever lived
+  in a scratch folder and was lost with its container.
+
+Fixed:
+- A reload during someone's **first** workout lost it: the draft was only read
+  if `adapt:v1` already existed.
+- Changing equipment or session type, or deleting an old session, wiped the
+  sets logged so far.
+- The plan went stale overnight in a suspended app.
+- Hollow Hold was "maxed" at 15 seconds; assisted pull-ups progressed backwards;
+  light barbell jumps needed 1.25 lb plates; ramped sets set the target from the
+  lightest one.
+- Deleted sets came back after a reload; a failed save still deleted the draft;
+  a damaged backup could blank the app; "32,5" was read as 32.
+- History Delete now needs a second tap. The first set is pre-filled with
+  today's target instead of last time's weight.
+
+Open, needs the owner: the lb/kg switch relabels history without converting it.
+
+`sw.js` VERSION v8 → v9.
+
 ## Status — 2026-10-24 · second pass
 
 **Compact Today** (owner: "I don't like scrolling… welcome message can be
